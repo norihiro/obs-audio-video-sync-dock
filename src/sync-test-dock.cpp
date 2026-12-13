@@ -194,7 +194,8 @@ void SyncTestDock::on_video_marker_found(struct video_marker_found_s data)
 	received_video_ix++;
 	frequencyDisplay->setText(QStringLiteral("%1 Hz").arg(data.qr_data.f));
 	int missed = missed_video_ix * 100 / (received_video_ix + missed_video_ix);
-	videoIndexDisplay->setText(QStringLiteral("%1 (%2% missed)").arg(index).arg(missed));
+	const char *flipped_text = data.qr_data.flipped ? obs_module_text("Display.Video.Flipped") : "";
+	videoIndexDisplay->setText(QStringLiteral("%1 (%2% missed%3)").arg(index).arg(missed).arg(flipped_text));
 }
 
 void SyncTestDock::on_audio_marker_found(struct audio_marker_found_s data)
