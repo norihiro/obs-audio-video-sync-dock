@@ -384,11 +384,14 @@ static void st_raw_video_qrcode_decode(struct sync_test_output *st, struct video
 
 		struct quirc_code code;
 		struct quirc_data data;
+		bool flipped = false;
+
 		quirc_extract(qr, i, &code);
 		auto err = quirc_decode(&code, &data);
 		if (err == QUIRC_ERROR_DATA_ECC) {
 			quirc_flip(&code);
 			err = quirc_decode(&code, &data);
+			flipped = true;
 		}
 
 		if (err)
@@ -397,6 +400,8 @@ static void st_raw_video_qrcode_decode(struct sync_test_output *st, struct video
 		data.payload[QUIRC_MAX_PAYLOAD - 1] = 0;
 		if (!st->qr_data.decode((char *)data.payload))
 			continue;
+
+		st->qr_data.flipped = flipped;
 
 		for (int j = 0; j < 4; j++) {
 			st->qr_corners[j].x = code.corners[j].x * st->qr_step;

@@ -11,6 +11,7 @@ struct st_qr_data
 	uint32_t index_max = 256;
 	uint32_t type_flags = 0;
 	bool valid = 0;
+	bool flipped = false;
 
 	bool _decode_kv(char *param)
 	{
