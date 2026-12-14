@@ -85,8 +85,7 @@ std::complex<float> int16_to_complex(std::pair<int32_t, int32_t> x)
 
 struct corner_type
 {
-	uint32_t x, y;
-	uint32_t r = 0;
+	int x, y;
 };
 
 struct sync_test_output
@@ -110,7 +109,7 @@ struct sync_test_output
 	struct corner_type qr_corners[N_CORNERS];
 	st_qr_data qr_data;
 
-	int64_t video_level_prev = 0;
+	float video_level_prev = 0.0;
 	uint64_t video_level_prev_ts = 0;
 	uint64_t video_marker_max_ts = 0;
 
@@ -275,56 +274,6 @@ static void st_stop(void *data, uint64_t)
 	obs_output_end_data_capture(st->context);
 }
 
-template<typename T> T sq(T x)
-{
-	return x * x;
-}
-
-static inline uint32_t diff_u32(uint32_t x, uint32_t y)
-{
-	if (x < y)
-		return y - x;
-	else
-		return x - y;
-}
-
-static inline uint32_t sqrt_u32(uint32_t x)
-{
-	uint32_t r = 0;
-	for (uint32_t b = 1 << 15; b; b >>= 1) {
-		if (sq(r | b) <= x)
-			r |= b;
-	}
-	return r;
-}
-
-static inline int qrcode_length(const struct corner_type *cc)
-{
-	auto l02 = hypotf((float)((int)cc[0].x - (int)cc[2].x), (float)((int)cc[0].y - (int)cc[2].y));
-	auto l13 = hypotf((float)((int)cc[1].x - (int)cc[3].x), (float)((int)cc[1].y - (int)cc[3].y));
-	return (int)((l02 + l13) * (float)(M_SQRT1_2 / 2.0f));
-}
-
-static inline void adjust_corners(struct corner_type *cc)
-{
-	int cx = 0, cy = 0;
-	for (int i = 0; i < 4; i++) {
-		cx += cc[i].x;
-		cy += cc[i].y;
-	}
-
-	cx /= 4;
-	cy /= 4;
-	int r = qrcode_length(cc) / 4;
-
-	// Move (x, y) to center side so that the circles will cover the pattern.
-	for (int i = 0; i < 4; i++) {
-		cc[i].x = (cc[i].x * 15 + cx * 9) / 24;
-		cc[i].y = (cc[i].y * 15 + cy * 9) / 24;
-		cc[i].r = r;
-	}
-}
-
 static void signal_qrcode_found(obs_output_t *ctx, uint64_t timestamp, const struct corner_type *corners)
 {
 	uint8_t stack[384];
@@ -410,8 +359,6 @@ static void st_raw_video_qrcode_decode(struct sync_test_output *st, struct video
 
 		signal_qrcode_found(st->context, frame->timestamp - st->start_ts, st->qr_corners);
 
-		adjust_corners(st->qr_corners);
-
 		if (st->qr_data.f > 0 && st->qr_data.c > 0) {
 			std::unique_lock<std::mutex> lock(st->mutex);
 			st->f = st->qr_data.f;
@@ -420,16 +367,24 @@ static void st_raw_video_qrcode_decode(struct sync_test_output *st, struct video
 		}
 
 		st->video_marker_max_ts = frame->timestamp + st->qr_data.q_ms * 3 * 1000000;
-		st->video_level_prev = 0;
+		st->video_level_prev = 0.0f;
+		st->video_level_prev_ts = 0;
 	}
+}
+
+static inline int intersect_x(int x0, int y0, int x1, int y1, int y2)
+{
+	return (x0 * (y1 - y2) + x1 * (y2 - y0)) / (y1 - y0);
 }
 
 static void st_raw_video_find_marker(struct sync_test_output *st, struct video_data *frame)
 {
-	int64_t sum = 0;
+	int64_t sum0 = 0, sum1 = 0;
+	int n0 = 0, n1 = 0;
 
 	if (frame->timestamp > st->video_marker_max_ts) {
-		st->video_level_prev = 0;
+		st->video_level_prev = 0.0f;
+		st->video_level_prev_ts = 0;
 		return;
 	}
 
@@ -437,17 +392,42 @@ static void st_raw_video_find_marker(struct sync_test_output *st, struct video_d
 	const uint32_t pixelsize = st->video_pixelsize;
 
 	for (size_t i = 0; i < N_CORNERS; i++) {
-		const struct corner_type c = st->qr_corners[i];
-		if (c.r == 0)
-			return;
-		uint32_t y0 = c.y > c.r ? c.y - c.r : 0;
-		uint32_t y1 = std::min(c.y + c.r, st->video_height);
-		uint32_t sq_r = sq(c.r);
+		corner_type cc[N_CORNERS + 1];
+		for (size_t j = 0; j < N_CORNERS; j++) {
+			cc[j].x = (st->qr_corners[j].x * 3 + st->qr_corners[i].x * 5) / 8;
+			cc[j].y = (st->qr_corners[j].y * 3 + st->qr_corners[i].y * 5) / 8;
+		}
+		cc[N_CORNERS] = cc[0];
 
-		for (uint32_t y = y0; y < y1; y++) {
-			uint32_t dx = sqrt_u32(sq_r - sq(diff_u32(y, c.y)));
-			uint32_t x0 = c.x > dx ? c.x - dx : 0;
-			uint32_t x1 = std::min(c.x + dx, st->video_width);
+		int y0 = cc[0].y;
+		int y1 = cc[0].y;
+
+		for (size_t j = 1; j < N_CORNERS; j++) {
+			y0 = std::min(y0, cc[j].y);
+			y1 = std::max(y1, cc[j].y);
+		}
+
+		for (int y = y0; y < y1; y++) {
+			int x0 = st->video_width;
+			int x1 = 0;
+
+			for (size_t j = 0; j < N_CORNERS; j++) {
+				if (y < std::min(cc[j].y, cc[j + 1].y) || std::max(cc[j].y, cc[j + 1].y) < y)
+					continue;
+				if (cc[j].y == cc[j + 1].y) {
+					x0 = std::min(x0, std::min(cc[j].x, cc[j + 1].x));
+					x1 = std::max(x1, std::max(cc[j].x, cc[j + 1].x));
+				}
+				else {
+					int x = intersect_x(cc[j].x, cc[j].y, cc[j + 1].x, cc[j + 1].y, y);
+					x = std::clamp(x, 0, (int)st->video_width);
+					x0 = std::min(x0, x);
+					x1 = std::max(x1, x);
+				}
+			}
+
+			if (x1 <= x0)
+				continue;
 
 			const uint8_t *data =
 				linedata + frame->linesize[0] * y + st->video_pixeloffset + st->video_pixelsize * x0;
@@ -455,32 +435,40 @@ static void st_raw_video_find_marker(struct sync_test_output *st, struct video_d
 			uint32_t line_sum = 0;
 
 			if (!st->video_get_intensity) {
-				for (uint32_t x = x0; x < x1; x++) {
+				for (int x = x0; x < x1; x++) {
 					line_sum += *data;
 					data += pixelsize;
 				}
 			}
 			else {
-				for (uint32_t x = x0; x < x1; x++) {
+				for (int x = x0; x < x1; x++) {
 					line_sum += st->video_get_intensity(data);
 					data += pixelsize;
 				}
 			}
 
-			if (i & 1)
-				sum += line_sum;
-			else
-				sum -= line_sum;
+			if (i & 1) {
+				sum1 += line_sum;
+				n1 += x1 - x0;
+			}
+			else {
+				sum0 += line_sum;
+				n0 += x1 - x0;
+			}
 		}
 	}
 
-	// blog(LOG_INFO, "st_raw_video-plot: %.03f %f", (frame->timestamp - st->start_ts) * 1e-9, (double)sum / (255.0 * M_PI * sq(st->qr_corners[0].r)));
+	if (n0 <= 0 || n1 <= 0)
+		return;
 
-	if (st->qr_data.valid && st->video_level_prev < 0 && sum >= 0) {
+	// blog(LOG_INFO, "%s %f (%d) %f (%d)", __func__, (double)sum1 / (double)n1, n1, (double)sum0/(double)n0, n0);
+	float sum = (float)sum1 / (float)n1 - (float)sum0 / (float)n0;
+
+	if (st->qr_data.valid && st->video_level_prev_ts && st->video_level_prev < 0.0f && sum >= 0.0f) {
 		/* Calculate the time half frame later than the zero-cross of `sum`. */
 		uint64_t t = frame->timestamp - st->video_level_prev_ts;
-		uint64_t add = util_mul_div64(t, sum - st->video_level_prev * 3, (sum - st->video_level_prev) * 2);
-		video_marker_found(st, st->video_level_prev_ts + add, (float)(sum - st->video_level_prev));
+		float add = (float)t * (sum - st->video_level_prev * 3.0f) / ((sum - st->video_level_prev) * 2.0f);
+		video_marker_found(st, st->video_level_prev_ts + (uint64_t)add, sum - st->video_level_prev);
 	}
 	st->video_level_prev = sum;
 	st->video_level_prev_ts = frame->timestamp;
