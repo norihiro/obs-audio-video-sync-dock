@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.12)
 
-project(obs-audio-video-sync-dock VERSION 0.1.4)
+project(audio-video-sync-dock VERSION 0.1.4)
 
 set(PLUGIN_AUTHOR "Norihiro Kamae")
 
@@ -24,7 +24,8 @@ if(${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_CURRENT_SOURCE_DIR})
 	find_package(obs-frontend-api REQUIRED)
 	include(cmake/ObsPluginHelpers.cmake)
 	add_library(OBS::frontend-api ALIAS OBS::obs-frontend-api)
-	find_qt(VERSION ${QT_VERSION} COMPONENTS Widgets Core Gui)
+	set(QT_NO_CREATE_VERSIONLESS_TARGETS OFF)
+	find_package(Qt${QT_VERSION} COMPONENTS Widgets Core Gui)
 endif()
 
 configure_file(
@@ -76,7 +77,7 @@ if(OS_WINDOWS)
 
 	target_link_libraries(${PROJECT_NAME} OBS::w32-pthreads)
 
-	set(LICENSE_DESTINATION "data/obs-plugins/${PROJECT_NAME}")
+	set(LICENSE_DESTINATION "${PROJECT_NAME}/data")
 endif()
 
 if(OS_LINUX)
@@ -101,7 +102,7 @@ if(OS_LINUX)
 	)
 endif()
 
-if(APPLE)
+if(OS_MACOS)
 	set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -stdlib=libc++ -fvisibility=default")
 
 	set(LICENSE_DESTINATION "${PROJECT_NAME}.plugin/Contents/Resources")
@@ -152,5 +153,9 @@ if(${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_CURRENT_SOURCE_DIR})
 	configure_file(
 		installer/installer-macOS.pkgproj.in
 		installer-macOS.generated.pkgproj
+	)
+	configure_file(
+		installer/installer-macOS-post.sh.in
+		installer-macOS-post.generated.sh
 	)
 endif()

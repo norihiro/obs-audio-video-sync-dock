@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
 
     - name: Install tools
       run: |
@@ -39,7 +39,7 @@ jobs:
         ./docs/generate-pattern.sh -outdir _site
 
     - name: Upload files as artifact
-      uses: actions/upload-pages-artifact@v3
+      uses: actions/upload-pages-artifact@v5
       with:
         path: _site/
 
